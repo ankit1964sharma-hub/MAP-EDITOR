@@ -8,14 +8,12 @@ import {
   Building2,
   Check,
   CircleDashed,
-  Cloud,
   Crop,
   Download,
   Hand,
   MapPinned,
   MousePointer2,
   PencilRuler,
-  Plus,
   Redo2,
   Sparkles,
   Trash2,
@@ -87,81 +85,6 @@ function pathFor(points: Point[]) {
   const previous = points[points.length - 2];
   d += ` Q ${previous.x} ${previous.y} ${last.x} ${last.y}`;
   return d;
-}
-
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function writeU16(view: DataView, offset: number, value: number) {
-  view.setUint16(offset, value, true);
-}
-
-function writeU32(view: DataView, offset: number, value: number) {
-  view.setUint32(offset, value >>> 0, true);
-}
-
-function makeZip(files: { name: string; contents: string }[]) {
-  const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  const central: Uint8Array[] = [];
-  let offset = 0;
-  for (const file of files) {
-    const name = encoder.encode(file.name);
-    const data = encoder.encode(file.contents);
-    const local = new Uint8Array(30 + name.length + data.length);
-    const localView = new DataView(local.buffer);
-    writeU32(localView, 0, 0x04034b50);
-    writeU16(localView, 4, 20);
-    writeU16(localView, 6, 0);
-    writeU16(localView, 8, 0);
-    writeU16(localView, 10, 0);
-    writeU16(localView, 12, 0);
-    writeU32(localView, 14, crc32(data));
-    writeU32(localView, 18, data.length);
-    writeU32(localView, 22, data.length);
-    writeU16(localView, 26, name.length);
-    local.set(name, 30);
-    local.set(data, 30 + name.length);
-    chunks.push(local);
-
-    const entry = new Uint8Array(46 + name.length);
-    const entryView = new DataView(entry.buffer);
-    writeU32(entryView, 0, 0x02014b50);
-    writeU16(entryView, 4, 20);
-    writeU16(entryView, 6, 20);
-    writeU16(entryView, 8, 0);
-    writeU16(entryView, 10, 0);
-    writeU16(entryView, 12, 0);
-    writeU16(entryView, 14, 0);
-    writeU32(entryView, 16, crc32(data));
-    writeU32(entryView, 20, data.length);
-    writeU32(entryView, 24, data.length);
-    writeU16(entryView, 28, name.length);
-    writeU16(entryView, 30, 0);
-    writeU16(entryView, 32, 0);
-    writeU16(entryView, 34, 0);
-    writeU16(entryView, 36, 0);
-    writeU32(entryView, 38, 0);
-    writeU32(entryView, 42, offset);
-    entry.set(name, 46);
-    central.push(entry);
-    offset += local.length;
-  }
-  const centralSize = central.reduce((total, item) => total + item.length, 0);
-  const end = new Uint8Array(22);
-  const endView = new DataView(end.buffer);
-  writeU32(endView, 0, 0x06054b50);
-  writeU16(endView, 8, files.length);
-  writeU16(endView, 10, files.length);
-  writeU32(endView, 12, centralSize);
-  writeU32(endView, 16, offset);
-  return new Blob([...chunks, ...central, end], { type: 'application/zip' });
 }
 
 function AppShell() {
@@ -472,21 +395,43 @@ function MapEditor() {
     clone.setAttribute('width', String(Math.max(1, Math.round(bounds.maxX - bounds.minX))));
     clone.setAttribute('height', String(Math.max(1, Math.round(bounds.maxY - bounds.minY))));
     const svg = new XMLSerializer().serializeToString(clone);
-    const zip = makeZip([
-      { name: 'greenway-crop.svg', contents: svg },
-      { name: 'crop-area.json', contents: JSON.stringify({ points: cropPoints, bounds }, null, 2) },
-      { name: 'README.txt', contents: 'This ZIP contains the cropped Greenway map as an SVG and the crop boundary as JSON.' },
-    ]);
-    const url = URL.createObjectURL(zip);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `greenway-crop-${new Date().toISOString().slice(0, 10)}.zip`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setCropDialogOpen(false);
-    notify('Crop downloaded');
+    const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    const image = new Image();
+    image.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round((bounds.maxX - bounds.minX) * scale));
+      canvas.height = Math.max(1, Math.round((bounds.maxY - bounds.minY) * scale));
+      const context = canvas.getContext('2d');
+      if (!context) {
+        URL.revokeObjectURL(svgUrl);
+        notify('Could not create PNG');
+        return;
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(svgUrl);
+        if (!blob) {
+          notify('Could not create PNG');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `greenway-crop-${new Date().toISOString().slice(0, 10)}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setCropDialogOpen(false);
+        notify('PNG downloaded to Chrome');
+      }, 'image/png');
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      notify('Could not create PNG');
+    };
+    image.src = svgUrl;
   }
 
   const objectCount = map.roads.length + map.roundabouts.length + map.buildings.length;
@@ -650,9 +595,9 @@ function MapEditor() {
         <div className="crop-modal-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) setCropDialogOpen(false); }}>
           <div className="crop-modal" role="dialog" aria-modal="true" aria-labelledby="crop-title">
             <div className="modal-head">
-              <div><h2 id="crop-title">Crop is ready</h2><p>The area inside your straight-line boundary will be exported as a ZIP.</p></div>
+              <div><h2 id="crop-title">Crop is ready</h2><p>The area inside your straight-line boundary will download as a PNG to Chrome.</p></div>
             </div>
-            <div className="modal-actions"><button className="modal-cancel" onClick={() => setCropDialogOpen(false)} data-testid="button-cancel-crop">Cancel</button><button className="modal-confirm" onClick={downloadCrop} data-testid="button-download-crop"><Download size={14} /> Download ZIP</button></div>
+            <div className="modal-actions"><button className="modal-cancel" onClick={() => setCropDialogOpen(false)} data-testid="button-cancel-crop">Cancel</button><button className="modal-confirm" onClick={downloadCrop} data-testid="button-download-crop"><Download size={14} /> Download PNG</button></div>
           </div>
         </div>
       )}
