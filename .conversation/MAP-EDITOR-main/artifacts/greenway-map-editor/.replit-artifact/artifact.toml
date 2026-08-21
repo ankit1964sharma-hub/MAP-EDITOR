@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Greenway Map Editor"
+description = "A touch-first green map editor for shaping flexible roads, roundabouts, and resizable buildings, with saved map states and slideable map views."
+version = "1.0.0"
+id = "artifacts/greenway-map-editor"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18350
+
+[services.development]
+run = "pnpm --filter @workspace/greenway-map-editor run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/greenway-map-editor", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/greenway-map-editor/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18350"
+BASE_PATH = "/"
